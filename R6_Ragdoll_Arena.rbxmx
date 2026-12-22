@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="4">
+  <Item class="Script" referent="RBX0">
+    <Properties>
+      <string name="Name">R6RagdollArena_Setup</string>
+      <string name="Source">-- R6 Ragdoll Arena - setup script
+-- Move this Script into ServerScriptService, then press Play.
+-- Uses stylized, non-graphic hit effects. Set your experience to R6 in Game Settings.
+
+local Players = game:GetService("Players")
+local ServerStorage = game:GetService("ServerStorage")
+local Debris = game:GetService("Debris")
+local Workspace = game:GetService("Workspace")
+
+local old = Workspace:FindFirstChild("R6RagdollArena")
+if old then old:Destroy() end
+local arena = Instance.new("Folder"); arena.Name = "R6RagdollArena"; arena.Parent = Workspace
+
+local function part(name, size, pos, color, material, parent)
+    local p = Instance.new("Part")
+    p.Name, p.Size, p.Position = name, size, pos
+    p.Anchored = true
+    p.Color = color
+    p.Material = material or Enum.Material.Concrete
+    p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+    p.Parent = parent or arena
+    return p
+end
+
+-- Broad, readable arena layout
+part("ArenaFloor", Vector3.new(220, 2, 220), Vector3.new(0, -1, 0), Color3.fromRGB(75, 82, 91), Enum.Material.Asphalt)
+for _, data in ipairs({
+    {Vector3.new(220, 22, 3), Vector3.new(0, 10, -110)},
+    {Vector3.new(220, 22, 3), Vector3.new(0, 10, 110)},
+    {Vector3.new(3, 22, 220), Vector3.new(-110, 10, 0)},
+    {Vector3.new(3, 22, 220), Vector3.new(110, 10, 0)}
+}) do
+    local wall = part("ArenaBoundary", data[1], data[2], Color3.fromRGB(45, 52, 63), Enum.Material.Metal)
+end
+
+-- Cover blocks and raised platforms
+for i, pos in ipairs({
+    Vector3.new(-35, 3, -25), Vector3.new(35, 3, -25),
+    Vector3.new(-35, 3, 25), Vector3.new(35, 3, 25),
+    Vector3.new(0, 2, -55), Vector3.new(0, 2, 55),
+}) do
+    part("Cover", Vector3.new(14, 6, 10), pos, Color3.fromRGB(105, 113, 123), Enum.Material.Concrete)
+end
+part("CentralPlatform", Vector3.new(34, 2, 24), Vector3.new(0, 1, 0), Color3.fromRGB(95, 104, 116), Enum.Material.Metal)
+for x = -1, 1, 2 do
+    part("Ramp", Vector3.new(12, 2, 24), Vector3.new(x * 27, 2, 0), Color3.fromRGB(80, 90, 102), Enum.Material.Metal)
+end
+
+-- Spawn locations
+for i, pos in ipairs({
+    Vector3.new(-80, 2, -80), Vector3.new(80, 2, -80),
+    Vector3.new(-80, 2, 80), Vector3.new(80, 2, 80)
+}) do
+    local s = Instance.new("SpawnLocation")
+    s.Name = "ArenaSpawn"; s.Size = Vector3.new(8, 1, 8)
+    s.Position = pos; s.Anchored = true; s.Neutral = true
+    s.Duration = 2; s.Parent = arena
+end
+
+-- Simple R6 ragdoll: converts Motor6D joints to BallSocketConstraints on death.
+local function ragdoll(character)
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.RigType ~= Enum.HumanoidRigType.R6 then return end
+    humanoid.BreakJointsOnDeath = false
+    humanoid.Died:Connect(function()
+        for _, motor in ipairs(character:GetDescendants()) do
+            if motor:IsA("Motor6D") and motor.Part0 and motor.Part1 then
+                local a0 = Instance.new("Attachment")
+                local a1 = Instance.new("Attachment")
+                a0.CFrame = motor.C0; a1.CFrame = motor.C1
+                a0.Parent = motor.Part0; a1.Parent = motor.Part1
+                local socket = Instance.new("BallSocketConstraint")
+                socket.Attachment0, socket.Attachment1 = a0, a1
+                socket.LimitsEnabled = true
+                socket.UpperAngle = 45
+                socket.TwistLimitsEnabled = true
+                socket.TwistLowerAngle, socket.TwistUpperAngle = -35, 35
+                socket.Parent = motor.Parent
+                motor:Destroy()
+            end
+        end
+        for _, obj in ipairs(character:GetDescendants()) do
+            if obj:IsA("BasePart") then obj.CanCollide = obj.Name ~= "HumanoidRootPart" end
+        end
+    end)
+end
+
+local function setupPlayer(player)
+    player.CharacterAdded:Connect(function(char)
+        local hum = char:WaitForChild("Humanoid")
+        hum.BreakJointsOnDeath = false
+        ragdoll(char)
+    end)
+end
+Players.PlayerAdded:Connect(setupPlayer)
+for _, player in ipairs(Players:GetPlayers()) do setupPlayer(player) end
+
+-- Fifteen fictional arcade weapons. Melee tools use a short-range touch hitbox;
+-- ranged tools use a simple server raycast. No realistic weapon simulation.
+local weaponFolder = ServerStorage:FindFirstChild("ArenaWeapons") or Instance.new("Folder")
+weaponFolder.Name = "ArenaWeapons"; weaponFolder.Parent = ServerStorage
+
+local definitions = {
+    {"Wooden Sword","Melee",22}, {"Training Spear","Melee",24},
+    {"Foam Hammer","Melee",26}, {"Energy Staff","Melee",20},
+    {"Rubber Bat","Melee",21}, {"Arc Blade","Melee",25},
+    {"Paint Blaster","Ranged",14}, {"Pulse Pistol","Ranged",16},
+    {"Bubble Launcher","Ranged",18}, {"Spark Cannon","Ranged",20},
+    {"Dart Caster","Ranged",12}, {"Foam Disc","Ranged",15},
+    {"Gravity Wand","Utility",0}, {"Push Glove","Utility",0},
+    {"Shield Projector","Utility",0},
+}
+
+local function makeWeapon(def)
+    local tool = Instance.new("Tool")
+    tool.Name = def[1]; tool.RequiresHandle = true; tool.CanBeDropped = false
+    local handle = Instance.new("Part")
+    handle.Name = "Handle"; handle.Size = Vector3.new(1, 1, 3)
+    handle.Color = def[2] == "Melee" and Color3.fromRGB(75, 170, 220)
+        or (def[2] == "Ranged" and Color3.fromRGB(235, 180, 70) or Color3.fromRGB(135, 105, 220))
+    handle.Material = Enum.Material.Neon
+    handle.CanCollide = false; handle.Massless = true; handle.Parent = tool
+    tool:SetAttribute("WeaponType", def[2])
+    tool:SetAttribute("Damage", def[3])
+    tool:SetAttribute("Cooldown", 0.8)
+    local server = Instance.new("Script")
+    server.Name = "WeaponServer"
+    server.Source = [[
+local tool = script.Parent
+local Players = game:GetService("Players")
+local Debris = game:GetService("Debris")
+local busy = false
+tool.Activated:Connect(function()
+    if busy then return end
+    busy = true
+    local char = tool.Parent
+    local owner = Players:GetPlayerFromCharacter(char)
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not owner or not root then busy = false return end
+    local kind = tool:GetAttribute("WeaponType")
+    local damage = tool:GetAttribute("Damage") or 0
+    if kind == "Melee" then
+        for _, target in ipairs(workspace:GetChildren()) do
+            local hum = target:FindFirstChildOfClass("Humanoid")
+            local tr = target:FindFirstChild("HumanoidRootPart")
+            if hum and tr and target ~= char and (tr.Position-root.Position).Magnitude &lt; 8 then
+                hum:TakeDamage(damage)
+                local fx = Instance.new("Part")
+                fx.Shape = Enum.PartType.Ball; fx.Size = Vector3.new(0.7,0.7,0.7)
+                fx.Material = Enum.Material.Neon; fx.Color = Color3.fromRGB(80,190,255)
+                fx.Anchored = true; fx.CanCollide = false; fx.Position = tr.Position
+                fx.Parent = workspace; Debris:AddItem(fx,0.18)
+            end
+        end
+    elseif kind == "Ranged" then
+        local origin = root.Position + Vector3.new(0,1.5,0)
+        local direction = root.CFrame.LookVector * 120
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {char}
+        local result = workspace:Raycast(origin,direction,params)
+        if result then
+            local model = result.Instance:FindFirstAncestorOfClass("Model")
+            local hum = model and model:FindFirstChildOfClass("Humanoid")
+            if hum and model ~= char then hum:TakeDamage(damage) end
+            local fx = Instance.new("Part")
+            fx.Shape = Enum.PartType.Ball; fx.Size = Vector3.new(0.8,0.8,0.8)
+            fx.Material = Enum.Material.Neon; fx.Color = Color3.fromRGB(80,190,255)
+            fx.Anchored = true; fx.CanCollide = false; fx.Position = result.Position
+            fx.Parent = workspace; Debris:AddItem(fx,0.2)
+        end
+    elseif kind == "Utility" then
+        local push = Instance.new("BodyVelocity")
+        push.MaxForce = Vector3.new(1e5,1e5,1e5)
+        push.Velocity = root.CFrame.LookVector * 38 + Vector3.new(0,18,0)
+        push.Parent = root; Debris:AddItem(push,0.18)
+    end
+    task.wait(tool:GetAttribute("Cooldown") or 0.8)
+    busy = false
+end)
+]]
+    server.Parent = tool
+    tool.Parent = weaponFolder
+end
+for _, def in ipairs(definitions) do makeWeapon(def) end
+
+-- Give the full set on spawn.
+local function giveWeapons(player)
+    player.CharacterAdded:Connect(function()
+        task.wait(1)
+        local backpack = player:FindFirstChildOfClass("Backpack")
+        if backpack then
+            for _, tool in ipairs(weaponFolder:GetChildren()) do
+                tool:Clone().Parent = backpack
+            end
+        end
+    end)
+end
+Players.PlayerAdded:Connect(giveWeapons)
+for _, p in ipairs(Players:GetPlayers()) do giveWeapons(p) end
+
+-- Tuned default gravity and a little extra air control is intentionally avoided.
+Workspace.Gravity = 196.2
+print("R6 Ragdoll Arena loaded. Set avatar type to R6 in Game Settings.")
+</string>
+      <bool name="Disabled">true</bool>
+    </Properties>
+  </Item>
+</roblox>
